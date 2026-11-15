@@ -9,9 +9,15 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
   headers.set('Accept', 'application/json');
   if (options.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
   if (options.method && !['GET', 'HEAD'].includes(options.method)) headers.set('X-CSRF-Token', token);
-  const response = await fetch(path, { cache: 'no-cache', ...options, headers, credentials: 'same-origin' });
+  let response: Response;
+  try { response = await fetch(path, { cache: 'no-cache', ...options, headers, credentials: 'same-origin' }); }
+  catch (error) { if (error instanceof DOMException && error.name === 'AbortError') throw error; throw new RequestError('Нет связи с сервером. Проверьте подключение и повторите запрос.', 0, 'network_error'); }
   const body = response.status === 204 ? undefined : await response.json().catch(() => ({}));
-  if (!response.ok) throw new RequestError(body.title || 'Не удалось выполнить запрос. Попробуйте ещё раз.', response.status, body.code || 'request_failed', body.errors || []);
+  if (!response.ok) {
+    const fields = Array.isArray(body.errors) ? body.errors : [];
+    const details = fields.map((item: { message?: string }) => item.message).filter(Boolean).join(' ');
+    throw new RequestError([body.title || 'Не удалось выполнить запрос. Попробуйте ещё раз.', details].filter(Boolean).join(' '), response.status, body.code || 'request_failed', fields);
+  }
   return body as T;
 }
 export async function session(): Promise<Session> { const data = await api<Session>('/api/session'); setCsrf(data.csrfToken); return data; }

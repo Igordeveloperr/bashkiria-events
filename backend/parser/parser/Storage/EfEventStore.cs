@@ -180,7 +180,7 @@ public sealed class EfEventStore(IDbContextFactory<ParserDbContext> contexts, Ca
         entity.SourceType = source.SourceType;
         entity.Status = item.SourceStatus == SourceEventStatus.Cancelled ? PublicationStatus.Cancelled :
             entity.ManuallySuppressed ? suppressedStatus :
-            source.SourceType == EventSourceType.Page && !item.RequiresReview && item.Issues.Count == 0 && normalized.Confidence >= 0.9m ? PublicationStatus.Published : PublicationStatus.Draft;
+            source.SourceType == EventSourceType.Page && !item.RequiresReview && normalized.Confidence >= 0.9m ? PublicationStatus.Published : PublicationStatus.Draft;
         entity.VerifiedAt = checkedAt; entity.UpdatedAt = checkedAt;
         if (!entity.ManuallySuppressed) { entity.ReviewedAt = null; entity.ReviewNote = null; }
         entity.Version++;

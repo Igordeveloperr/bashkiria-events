@@ -78,7 +78,7 @@ public sealed class CandidateNormalizer(TimeProvider clock)
                 candidate.StartDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
                 candidate.StartTime.Value.ToString("HH:mm:ss", CultureInfo.InvariantCulture))) : identity;
         var json = ParserJson.Serialize(candidate with { RawDocumentId = null });
-        var confidence = Math.Clamp(0.95m - issues.Count * 0.1m, 0.1m, 0.95m);
+        var confidence = ParsingIssuePolicy.Confidence(issues);
         return new(candidate, identity, dedupKey, normalizedTitle, Hash(json), json, confidence, start, end);
     }
 

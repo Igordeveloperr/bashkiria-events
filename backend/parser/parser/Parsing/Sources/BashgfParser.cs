@@ -1,4 +1,5 @@
 using AngleSharp.Html.Parser;
+using System.Text.RegularExpressions;
 using Bashkiria.Events.Parser.Configuration;
 using Bashkiria.Events.Parser.Models;
 
@@ -26,6 +27,14 @@ public sealed class BashgfParser : ISourceEventParser
         // The site's template repeats the start as the end when duration is unknown.
         if (end == start) end = null;
         var description = HtmlFields.Text(article.QuerySelector(".my-poster-content"));
+        // A dated announcement in the institution's own afisha is a scheduled event.
+        // Explicit cancellation or postponement takes precedence over its published date.
+        var announcement = title + " " + description + " " + HtmlFields.Text(article.QuerySelector(".event-status"));
+        var status = Regex.IsMatch(announcement, @"\bотмен[а-яё]*\b", RegexOptions.IgnoreCase)
+            ? SourceEventStatus.Cancelled
+            : Regex.IsMatch(announcement, @"\bперен[её]с[а-яё]*\b", RegexOptions.IgnoreCase)
+                ? SourceEventStatus.Postponed
+                : start.HasValue ? SourceEventStatus.Scheduled : SourceEventStatus.Unknown;
         var price = EventFields.Price(null, HtmlFields.Text(article.QuerySelector(".event-tickets")));
         var hall = HtmlFields.Text(article.QuerySelector(".event-category a"));
         return [new EventCandidate
@@ -44,7 +53,7 @@ public sealed class BashgfParser : ISourceEventParser
             PriceMin = price.Min, PriceMax = price.Max, IsFree = price.Free,
             AgeLimit = EventFields.Age(HtmlFields.Text(article.QuerySelector(".my-posters-content")) + " " + description),
             Category = EventFields.Category(title + " " + description),
-            SourceStatus = SourceEventStatus.Unknown,
+            SourceStatus = status,
             OrgLink = HtmlFields.Link(article.QuerySelector("a.widget-tr[href]")?.GetAttribute("href"), pageUrl),
             ImageUrl = HtmlFields.Link(article.QuerySelector(".my-posters-photo img")?.GetAttribute("src"), pageUrl),
             Tags = hall.Length == 0 ? [] : [hall]

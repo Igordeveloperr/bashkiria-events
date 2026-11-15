@@ -3,6 +3,33 @@ import assert from 'node:assert/strict';
 import { randomBytes, createHmac } from 'node:crypto';
 import { csrf, decodeSession, encodeSession, newVisitor, validateTelegram } from '../server/security.ts';
 import { createServer } from '../server/app.ts';
+import { config } from '../server/config.ts';
+
+test('admin list translates JSON-style status to ASP.NET query enum names', async () => {
+  const app=await createServer(); const original=globalThis.fetch; let target='';
+  try {
+    const session=await app.inject('/api/session');
+    const headers={cookie:String(session.headers['set-cookie']).split(';')[0],'x-csrf-token':session.json().csrfToken};
+    const login=await app.inject({method:'POST',url:'/api/session/admin',headers,payload:{password:config.adminPassword}});
+    headers.cookie=String(login.headers['set-cookie']).split(';')[0];
+    globalThis.fetch=async input=>{target=String(input);return new Response(JSON.stringify({items:[],total:0,page:1,pageSize:20}),{status:200});};
+    const result=await app.inject({url:'/api/admin/events?status=draft',headers});
+    assert.equal(result.statusCode,200); assert.equal(new URL(target).searchParams.get('status'),'Draft');
+  } finally {globalThis.fetch=original; await app.close();}
+});
+
+test('catalog sends public filter to searcher and adapts snake_case response', async () => {
+  const app = await createServer(); const original = globalThis.fetch; let target = '';
+  globalThis.fetch = async input => { target=String(input); return new Response(JSON.stringify({ items:[{id:'89e94be3-2f82-40f2-9e19-269bd1cac714',title:'Fixture',category:'Concert',status:'Published',source_status:'Scheduled',start_date:'2026-12-01',price_min:'500.00',verified_at:new Date().toISOString(),manually_suppressed:false,sources:[{source_id:'fixture',source_url:'https://example.org/event',checked_at:new Date().toISOString(),source_type:'Page'}]}],total:1,page:1,pages:1 }),{status:200}); };
+  try {
+    const response = await app.inject('/api/events?city='+encodeURIComponent('Уфа')+'&category=concert&maxPrice=1000');
+    assert.equal(response.statusCode,200); const url=new URL(target);
+    assert.equal(url.pathname,'/search/events'); assert.equal(url.searchParams.get('public_only'),'true');
+    assert.equal(url.searchParams.get('categories'),'Concert'); assert.equal(url.searchParams.get('price_to'),'1000');
+    const item=response.json().items[0]; assert.equal(item.startDate,'2026-12-01'); assert.equal(item.priceMin,'500.00');
+    assert.equal(item.sources[0].url,'https://example.org/event'); assert.equal(item.manually_suppressed,undefined);
+  } finally { globalThis.fetch=original; await app.close(); }
+});
 
 test('session rejects tampering and expiration, CSRF is bound to visitor', () => {
   const key = randomBytes(32), visitor = newVisitor(), cookie = encodeSession(visitor, key);

@@ -18,7 +18,7 @@ export interface Notice { id: string; channel: string; status: string; createdAt
 export interface Feedback { id: string; kind: string; subject: string; message: string; status: string; createdAt: string; version: number }
 export interface ParserEvent extends Omit<EventItem, 'priceMin' | 'priceMax' | 'sources' | 'stale'> {
   priceMin: number | null; priceMax: number | null; version: number; issues: { code: string; message: string }[];
-  confidence: number; sourceType: string;
+  confidence: number; sourceType: string; sources: { sourceId: string; sourceUrl: string; checkedAt: string }[];
 }
 export interface Source { id: string; kind: string; enabled: boolean; listingUrl: string; priority: number }
 export interface Run { id: string; sourceId: string; status: string; createdAt: string; error: string | null; report: { addedEvents: number; updatedEvents: number; unchangedEvents: number; errors: { message: string }[] } | null }

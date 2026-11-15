@@ -68,7 +68,7 @@ public sealed class EventReviewService(IDbContextFactory<ParserDbContext> contex
             normalized.Candidate.Issues.Any(issue => issue.Code is "invalid_price" or "invalid_age" or "invalid_end" or "price_conflict"))
             throw new ParserValidationException("Некорректные значения полей мероприятия.");
         if (request.Status == PublicationStatus.Published && (normalized.Candidate.RequiresReview ||
-            normalized.Candidate.Issues.Count > 0 || candidate.SourceStatus is SourceEventStatus.Cancelled or SourceEventStatus.Postponed))
+            candidate.SourceStatus is SourceEventStatus.Cancelled or SourceEventStatus.Postponed))
             throw new ParserValidationException("Для публикации необходимо заполнить обязательные поля и подтвердить действующий статус.");
 
         entity.StartDate = candidate.StartDate; entity.StartTime = candidate.StartTime;

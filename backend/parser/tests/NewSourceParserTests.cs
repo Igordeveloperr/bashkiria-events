@@ -106,9 +106,20 @@ public sealed class NewSourceParserTests
         Assert.Null(item.EndDate);
         Assert.Null(item.EndTime);
         Assert.Null(item.AgeLimit);
-        Assert.Equal(SourceEventStatus.Unknown, item.SourceStatus);
+        Assert.Equal(SourceEventStatus.Scheduled, item.SourceStatus);
         Assert.Equal("post-15730", item.ExternalId);
         Assert.NotNull(item.OrgLink);
+    }
+
+    [Theory]
+    [InlineData("Концерт отменён", SourceEventStatus.Cancelled)]
+    [InlineData("Концерт перенесён", SourceEventStatus.Postponed)]
+    public void PhilharmonicCancellationOverridesThePublishedSchedule(string title, SourceEventStatus expected)
+    {
+        var html = Fixture("bashgf-card").Replace("Освобождение звука", title);
+        var item = Assert.Single(new BashgfParser().Parse(html,
+            new Uri("https://bashgf.ru/afisha/event/fixture/"), Source("bashgf")));
+        Assert.Equal(expected, item.SourceStatus);
     }
 
     [Fact]

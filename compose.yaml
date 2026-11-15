@@ -3,7 +3,7 @@ name: bashkiria-events
 
 services:
   web:
-    profiles: ["web", "gateway"]
+    #profiles: ["web", "gateway"]
     build:
       context: ./frontend/web
     environment:
@@ -37,7 +37,7 @@ services:
     restart: unless-stopped
 
   gateway:
-    profiles: ["gateway"]
+    #profiles: ["gateway"]
     image: traefik:v3.7
     command:
       - "--providers.docker=true"
@@ -59,8 +59,6 @@ services:
       interaction:
         condition: service_started
       searcher:
-        condition: service_healthy
-      agent:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "traefik", "healthcheck", "--ping", "--ping.entrypoint=web", "--entrypoints.web.address=:80"]
@@ -108,7 +106,7 @@ services:
       - backend
 
   parser:
-    profiles: ["parser", "gateway"]
+    #profiles: ["parser", "gateway"]
     build:
       context: ./backend/parser
     environment:
@@ -149,7 +147,7 @@ services:
       - backend
 
   interaction:
-    profiles: ["interaction", "gateway"]
+    #profiles: ["interaction", "gateway"]
     build:
       context: ./backend/interactionService
     environment:

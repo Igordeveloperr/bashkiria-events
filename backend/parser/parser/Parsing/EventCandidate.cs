@@ -42,5 +42,5 @@ public sealed record EventCandidate
     public IReadOnlyList<ParsingIssue> Issues { get; init; } = [];
 
     public bool RequiresReview =>
-        StartDate is null || StartTime is null || Issues.Count > 0;
+        StartDate is null || StartTime is null || Issues.Any(ParsingIssuePolicy.IsBlocking);
 }

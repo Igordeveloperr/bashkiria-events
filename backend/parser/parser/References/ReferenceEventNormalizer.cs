@@ -64,8 +64,15 @@ public sealed class ReferenceEventNormalizer(IDbContextFactory<ParserDbContext> 
             !string.IsNullOrWhiteSpace(candidate.City) && !string.IsNullOrWhiteSpace(candidate.Venue) &&
             (candidate.VenueId.HasValue || !string.IsNullOrWhiteSpace(candidate.Address))) entity.DedupKey = normalized.DedupKey;
         entity.IssuesJson = ParserJson.Serialize(issues);
-        entity.Confidence = Math.Clamp(0.95m - issues.Count * 0.1m, 0.1m, 0.95m);
-        if (issues.Count > 0 && entity.Status == PublicationStatus.Published) entity.Status = PublicationStatus.Draft;
+        entity.Confidence = ParsingIssuePolicy.Confidence(issues);
+        if (issues.Any(ParsingIssuePolicy.IsBlocking) && entity.Status == PublicationStatus.Published) entity.Status = PublicationStatus.Draft;
+        // Re-evaluate automatic drafts when optional facts were the only reason for withholding them.
+        // Never undo a moderator decision, publish imports, or refresh source verification here.
+        if (entity.Status == PublicationStatus.Draft && !entity.ManuallySuppressed && entity.ReviewedAt is null &&
+            entity.SourceType == EventSourceType.Page && entity.CityId.HasValue && entity.VenueId.HasValue &&
+            !normalized.Candidate.RequiresReview && !issues.Any(ParsingIssuePolicy.IsBlocking) && entity.Confidence >= 0.9m &&
+            entity.SourceStatus is (SourceEventStatus.Scheduled or SourceEventStatus.Rescheduled or SourceEventStatus.SoldOut) &&
+            entity.VerifiedAt >= clock.GetUtcNow().AddHours(-24)) entity.Status = PublicationStatus.Published;
         var after = Snapshot(entity);
         if (before == after) return false;
         entity.UpdatedAt = clock.GetUtcNow(); entity.Version++;

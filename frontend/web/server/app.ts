@@ -28,7 +28,7 @@ function eventDto(e: ObjectData): ObjectData {
     description: e.description, latitude: e.latitude, longitude: e.longitude, priceMin: e.price_min, priceMax: e.price_max,
     isFree: e.is_free, ageLimit: e.age_limit, language: e.language, orgLink: url(e.org_link), imageUrl: url(e.image_url),
     status: lower(e.status), sourceStatus: lower(e.source_status), verifiedAt: e.verified_at,
-    stale: Date.now() - Date.parse(text(e.verified_at)) > 24 * 3600000,
+    stale: !e.verified_at || !Number.isFinite(Date.parse(text(e.verified_at))) || Date.now() - Date.parse(text(e.verified_at)) > 24 * 3600000,
     sources: ((e.sources ?? []) as ObjectData[]).map(s => ({ sourceId: s.source_id, url: url(s.source_url), checkedAt: s.checked_at, type: lower(s.source_type) })),
   };
 }
@@ -63,7 +63,9 @@ export async function createServer() {
     reply.header('X-Content-Type-Options', 'nosniff').header('Referrer-Policy', 'strict-origin-when-cross-origin');
     if (req.url.startsWith('/api/') && !['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
       const origin = req.headers.origin;
-      if (origin && origin !== config.publicOrigin && new URL(origin).host !== req.headers.host) throw new ApiError(403, 'forbidden', 'Запрос с другого сайта запрещён.');
+      let allowed = !origin || origin === config.publicOrigin;
+      try { allowed ||= Boolean(origin && new URL(origin).host === req.headers.host); } catch { /* Invalid origins are rejected. */ }
+      if (!allowed) throw new ApiError(403, 'forbidden', 'Запрос с другого сайта запрещён.');
       const v = decodeSession(req.cookies.be_session, secret);
       if (!v || !equal(text(req.headers['x-csrf-token']), csrf(v, secret))) throw new ApiError(403, 'csrf_required', 'Обновите страницу и повторите действие.');
     }
@@ -84,8 +86,11 @@ export async function createServer() {
     const payload = response.status === 204 ? null : await response.json().catch(() => null) as ObjectData | null;
     if (!response.ok) {
       const detail = payload?.detail && typeof payload.detail === 'object' ? payload.detail as ObjectData : null;
-      const title = payload && (text(payload.title) || text(payload.detail) || text(detail?.message));
-      throw new ApiError(response.status, text(payload?.code) || text(detail?.code) || 'request_failed', title || (response.status === 404 ? 'Запись не найдена.' : 'Не удалось выполнить действие.'), Array.isArray(payload?.errors) ? payload.errors : []);
+      const fields = Array.isArray(payload?.errors) ? payload.errors : Array.isArray(payload?.detail) ? payload.detail.map((item: ObjectData) => ({ field: Array.isArray(item.loc) ? item.loc.slice(1).join('.') : '', message: text(item.msg) })) : [];
+      const code = text(payload?.code) || text(detail?.code) || 'request_failed';
+      const readable: Record<string,string> = { generation_failed: 'Помощник не смог подготовить ответ. Повторите запрос или воспользуйтесь каталогом.', session_busy: 'Предыдущий запрос ещё обрабатывается. Попробуйте чуть позже.', request_conflict: 'Этот запрос уже обработан с другими параметрами. Начните новый диалог.', storage_unavailable: 'История диалога временно недоступна. Попробуйте позже.' };
+      const title = readable[code] || payload && (text(payload.title) || text(payload.message) || text(payload.detail) || text(detail?.message));
+      throw new ApiError(response.status, code, title || (response.status === 404 ? 'Запись не найдена.' : response.status === 422 ? 'Проверьте параметры запроса.' : 'Не удалось выполнить действие.'), fields);
     }
     return payload;
   }
@@ -143,7 +148,7 @@ export async function createServer() {
       page: z.coerce.number().int().min(1).max(10000).default(1), sort: z.enum(['date_asc', 'price_asc', 'relevance']).default('date_asc'),
       pageSize: z.coerce.number().int().min(1).max(24).default(12) }).strict().parse(req.query);
     if (filters.from && filters.to && filters.from > filters.to) throw new ApiError(400, 'invalid_dates', 'Дата окончания должна быть не раньше начала.');
-    const q = new URLSearchParams({ page: String(filters.page), page_size: String(filters.pageSize), statuses: 'Published',
+    const q = new URLSearchParams({ page: String(filters.page), page_size: String(filters.pageSize), public_only: 'true', statuses: 'Published',
       date_from: filters.from ? `${filters.from}T00:00:00+05:00` : new Date().toISOString(), verified_since: new Date(Date.now() - 24 * 3600000).toISOString(), sort: filters.sort });
     for (const status of ['Scheduled', 'Rescheduled', 'SoldOut']) q.append('source_statuses', status);
     if (filters.to) { const end = new Date(`${filters.to}T00:00:00+05:00`); end.setUTCDate(end.getUTCDate() + 1); q.set('date_to', end.toISOString()); }
@@ -156,7 +161,7 @@ export async function createServer() {
   });
   app.get('/api/events/:id', async (req, reply) => {
     const { id } = idParams.parse(req.params); const data = await upstream(`/search/events/${id}`, 'public') as ObjectData;
-    if (data.status === 'Draft') throw new ApiError(404, 'not_found', 'Мероприятие не найдено.');
+    if (lower(data.status) === 'draft' || data.manually_suppressed === true && lower(data.status) !== 'cancelled') throw new ApiError(404, 'not_found', 'Мероприятие не найдено.');
     const body = eventDto(data); const tag = '"' + createHash('sha256').update(JSON.stringify(body)).digest('hex') + '"';
     reply.header('ETag', tag).header('Cache-Control', 'no-cache');
     if (req.headers['if-none-match'] === tag) return reply.code(304).send();
@@ -186,9 +191,12 @@ export async function createServer() {
   // Every admin route is guarded before parsing its body; the browser never receives service credentials.
   app.get('/api/admin/events', async req => {
     const q = z.object({ page: z.coerce.number().int().min(1).default(1), status: z.enum(['draft', 'published', 'cancelled']).optional() }).strict().parse(req.query);
-    return parser(`/events?page=${q.page}&pageSize=20${q.status ? '&status=' + q.status : ''}`);
+    // ASP.NET query binding uses enum member names, unlike camelCase JSON enums.
+    return parser(`/events?page=${q.page}&pageSize=20${q.status ? '&status=' + q.status.replace(/^./, x => x.toUpperCase()) : ''}`);
   });
   app.get('/api/admin/events/:id/audit', async req => { const { id } = idParams.parse(req.params); return parser(`/events/${id}/audit`); });
+  app.get('/api/admin/events/:id', async req => { const { id } = idParams.parse(req.params); return parser(`/events/${id}`); });
+  app.get('/api/admin/feedback/:id/history', async req => { const { id } = idParams.parse(req.params); return upstream(`/api/v1/interaction/admin/feedback/${id}/history`, 'admin'); });
   app.patch('/api/admin/events/:id/review', async req => { const { id } = idParams.parse(req.params); return parser(`/events/${id}/review`, { method: 'PATCH', body: req.body }); });
   app.post('/api/admin/events', async req => parser('/events', { method: 'POST', body: req.body, key: uuid.parse(req.headers['idempotency-key']) }));
   app.post('/api/admin/imports/:format/:dataset', async req => {
